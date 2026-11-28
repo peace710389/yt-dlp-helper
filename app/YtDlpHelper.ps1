@@ -423,6 +423,9 @@ function Set-Busy([bool]$busy) {
     $cmbMode.Enabled = -not $busy
     $txtOut.Enabled = -not $busy
     $btnBrowse.Enabled = -not $busy
+    $cmbCookie.Enabled = -not $busy
+    $chkPlaylist.Enabled = -not $busy
+    $txtUrl.ReadOnly = $busy
 }
 
 function Get-Urls {
@@ -554,6 +557,8 @@ function Handle-Line([string]$line) {
         return
     }
     $script:InProgress = $false
+    # 嵌入封面時 yt-dlp 會逐一嘗試縮圖，這些訊息沒有參考價值，不顯示
+    if ($line -match '^\[info\] .*(Downloading video thumbnail \d+|Video Thumbnail \d+ does not exist)') { return }
     if ($line -match '\[download\] Downloading item (\d+) of (\d+)') { $script:ItemInfo = "第 $($Matches[1])/$($Matches[2]) 部" }
     elseif ($line -match '^\[(Merger|ExtractAudio|VideoConvertor|FixupM3u8|EmbedThumbnail|Metadata)\]') {
         $bar.Style = 'Marquee'; $lblStatus.Text = '下載完畢，正在用 ffmpeg 處理（合併／轉檔／嵌入封面）…'
@@ -576,7 +581,7 @@ $Diagnoses = @(
     @{ P = 'Private video|members.only|available to this channel.s members|Join this channel'; T = '私人或會員限定影片'; F = '需要有權限的帳號：「Cookies」選已登入該帳號的瀏覽器。' }
     @{ P = 'Video unavailable|This video has been removed|not available in your country|blocked it in your country'; T = '影片無法觀看'; F = '影片被刪除、下架或有地區限制，先用瀏覽器確認能不能播放。' }
     @{ P = 'This live event will begin|Premieres in|live event has ended'; T = '直播尚未開始或已結束'; F = '直播還沒開始時程式會等待；已結束的直播請改用「影片」模式下載。' }
-    @{ P = 'No supported JavaScript runtime|challenge solving failed|nsig extraction failed|Signature extraction failed|jsc'; T = 'YouTube 解碼失敗'; F = '按「安裝／更新元件」更新 yt-dlp 和 deno 到最新版。' }
+    @{ P = 'No supported JavaScript runtime|challenge solving failed|nsig extraction failed|Signature extraction failed|jsc.*(fail|error)'; T = 'YouTube 解碼失敗'; F = '按「安裝／更新元件」更新 yt-dlp 和 deno 到最新版。' }
     @{ P = 'HTTP Error 403|Forbidden';                                  T = '被 YouTube 拒絕連線（403）'; F = '先按「安裝／更新元件」；仍失敗再試「Cookies」選 firefox。' }
     @{ P = 'HTTP Error 429|Too Many Requests';                          T = '請求太頻繁被暫時封鎖（429）'; F = '休息 30 分鐘以上再下載，或改用 firefox cookies。' }
     @{ P = 'Requested format is not available';                        T = '找不到指定的畫質格式';      F = '改用「最高畫質」模式；或先按「安裝／更新元件」。' }
@@ -601,8 +606,10 @@ function Get-ToolVersion([string]$exe, [string]$arg) {
 
 function Report-Failure([string]$kind, $code) {
     $lines = @($JobLog)
-    $errLines = @($lines | Where-Object { $_ -match '^(ERROR|WARNING)|Traceback|Exception|\[介面錯誤\]|失敗' } | Select-Object -Last 25)
-    $text = $lines -join "`n"
+    $allErr = @($lines | Where-Object { $_ -match '^(ERROR|WARNING)|Traceback|Exception|\[介面錯誤\]|失敗' })
+    $errLines = @($allErr | Select-Object -Last 25)
+    # 只拿錯誤與警告來比對，避免把正常的資訊行（例如 [jsc:deno] Solving...）誤判成問題
+    $text = $allErr -join "`n"
 
     # 比對已知問題
     $found = @()
