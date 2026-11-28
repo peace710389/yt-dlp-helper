@@ -1,6 +1,7 @@
 # 修正紀錄
 
 ## 2026-11-28（2）
+- 新增：MIT 授權（LICENSE），README 補上授權說明
 - 修正：自動診斷會把正常的資訊行（例如 `[jsc:deno] Solving JS challenges`）誤判為「YouTube 解碼失敗」，改成只比對 ERROR／WARNING 行
 - 修正：下載中仍可修改網址、Cookies、播放清單選項，改為執行中鎖定
 - 改進：不再顯示嵌入封面時逐一檢查縮圖的雜訊訊息
