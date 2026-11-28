@@ -1,31 +1,63 @@
 ﻿param(
-    [Parameter(Mandatory = $true)][string]$BinDir
+    [Parameter(Mandatory = $true)][string]$BinDir,
+    [string]$Lang = 'en'
 )
-# 安裝／更新 yt-dlp、ffmpeg、deno 到 bin 資料夾。由主程式呼叫，輸出會顯示在主程式的紀錄區。
+# Install / update yt-dlp, ffmpeg and deno.
+# - Installed via winget  -> winget upgrade (keeps using that copy, no duplicate in bin)
+# - In the bin folder     -> self-update (yt-dlp -U / deno upgrade); ffmpeg re-downloaded when the build is >30 days old
+# - Installed elsewhere   -> yt-dlp/deno self-update; ffmpeg left alone
+# - Not installed         -> downloaded into bin
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
+# ---- language ----
+$LangDir = Join-Path $PSScriptRoot 'lang'
+function Load-Lang([string]$code) {
+    $p = Join-Path $LangDir "$code.json"
+    if (Test-Path $p) { return (Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    return $null
+}
+$LangData = Load-Lang $Lang
+$LangEn = Load-Lang 'en'
+function T([string]$k) {
+    $v = $null
+    if ($LangData) { $v = $LangData.$k }
+    if (-not $v -and $LangEn) { $v = $LangEn.$k }
+    if (-not $v) { $v = $k }
+    if ($args.Count -gt 0) { $v = $v -f $args }
+    return $v
+}
+function Say($msg) { Write-Output $msg }
+
 if (-not (Test-Path $BinDir)) { New-Item -ItemType Directory -Path $BinDir | Out-Null }
 $tmp = Join-Path $env:TEMP ('ytdlp-helper-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
-function Say($msg) { Write-Output $msg }
-
-# PowerShell 5.1 在 Stop 模式下，原生程式寫到 stderr 會被當成錯誤丟出，所以呼叫時暫時改成 Continue
-function Invoke-Native([string]$exe, [string[]]$argList) {
+# Native programs writing to stderr would throw under 'Stop' in PowerShell 5.1, so relax it around them.
+function Invoke-Native([string]$exe, [string[]]$argList, [switch]$Quiet) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { & $exe @argList 2>&1 | ForEach-Object { Say ('  ' + $_) } }
-    finally { $ErrorActionPreference = $old }
+    try {
+        $out = @(& $exe @argList 2>&1 | ForEach-Object { "$_" })
+    } finally { $ErrorActionPreference = $old }
+    if (-not $Quiet) {
+        foreach ($line in $out) {
+            $t = $line.Trim()
+            # skip winget progress bars / spinners
+            if ($t -eq '' -or $t -match '^[\-\\\|/]$' -or $t -match '[█▒]') { continue }
+            Say ('  ' + $t)
+        }
+    }
+    return $out
 }
 
 function Get-Remote([string]$url, [string]$dest) {
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
     if (Test-Path $curl) {
         & $curl -L --fail -sS --retry 3 -o $dest $url
-        if ($LASTEXITCODE -ne 0) { throw "下載失敗：$url" }
+        if ($LASTEXITCODE -ne 0) { throw (T 'setup_dl_fail' $url) }
     } else {
         Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
     }
@@ -38,53 +70,116 @@ function Install-FromZip([string]$url, [string[]]$names) {
     Expand-Archive -Path $zip -DestinationPath $out -Force
     foreach ($n in $names) {
         $f = Get-ChildItem -Path $out -Recurse -Filter $n | Select-Object -First 1
-        if (-not $f) { throw "壓縮檔裡找不到 $n" }
+        if (-not $f) { throw (T 'setup_zip_missing' $n) }
         Copy-Item $f.FullName (Join-Path $BinDir $n) -Force
     }
     Remove-Item $zip, $out -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# ---- tool table ----
+$Tools = @(
+    @{ Name = 'yt-dlp'; Exe = 'yt-dlp.exe'; Winget = 'yt-dlp.yt-dlp'; Size = '18 MB' }
+    @{ Name = 'ffmpeg'; Exe = 'ffmpeg.exe'; Winget = 'yt-dlp.FFmpeg'; Size = '100 MB' }
+    @{ Name = 'deno';   Exe = 'deno.exe';   Winget = 'DenoLand.Deno'; Size = '45 MB' }
+)
+
+function Find-Exe($tool) {
+    $local = Join-Path $BinDir $tool.Exe
+    if (Test-Path $local) { return @{ Path = $local; Source = 'bin' } }
+    $c = Get-Command $tool.Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c) {
+        $src = if ($c.Source -match '\\WinGet\\') { 'winget' } else { 'path' }
+        return @{ Path = $c.Source; Source = $src }
+    }
+    return @{ Path = $null; Source = 'none' }
+}
+
+function Get-Ver($tool, [string]$path) {
+    if (-not $path -or -not (Test-Path $path)) { return $null }
+    try {
+        switch ($tool.Name) {
+            'yt-dlp' { $o = Invoke-Native $path @('--version') -Quiet; return ([string]($o | Select-Object -First 1)).Trim() }
+            'ffmpeg' { $o = Invoke-Native $path @('-version') -Quiet; if (([string]($o | Select-Object -First 1)) -match 'version\s+(\S+)') { return $Matches[1] } }
+            'deno'   { $o = Invoke-Native $path @('--version') -Quiet; if (([string]($o | Select-Object -First 1)) -match 'deno\s+(\S+)') { return $Matches[1] } }
+        }
+    } catch {}
+    return $null
+}
+
+$HasWinget = [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
+$results = @()
 $failed = 0
 
-# ---- yt-dlp ----
-try {
-    $ytdlp = Join-Path $BinDir 'yt-dlp.exe'
-    if (Test-Path $ytdlp) {
-        Say '[yt-dlp] 檢查更新…'
-        Invoke-Native $ytdlp @('-U')
-    } else {
-        Say '[yt-dlp] 下載中（約 18 MB）…'
-        Get-Remote 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' $ytdlp
-        Say '[yt-dlp] 完成'
-    }
-} catch { Say ('[yt-dlp] 失敗：' + $_.Exception.Message); $failed++ }
+foreach ($tool in $Tools) {
+    $n = $tool.Name
+    try {
+        $found = Find-Exe $tool
+        $before = Get-Ver $tool $found.Path
+        $srcText = T ('setup_src_' + $found.Source)
+        $shownVer = if ($before) { $before } else { '?' }
+        if ($found.Source -ne 'none') { Say (T 'setup_found' $n $srcText $shownVer) }
 
-# ---- ffmpeg（使用 yt-dlp 官方推薦的建置版本）----
-try {
-    $ff = Join-Path $BinDir 'ffmpeg.exe'
-    if (Test-Path $ff) {
-        Say '[ffmpeg] 已存在，略過（若要重新下載，刪掉 bin\ffmpeg.exe 再按一次）'
-    } else {
-        Say '[ffmpeg] 下載中（約 100 MB，請稍候）…'
-        Install-FromZip 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' @('ffmpeg.exe', 'ffprobe.exe')
-        Say '[ffmpeg] 完成'
-    }
-} catch { Say ('[ffmpeg] 失敗：' + $_.Exception.Message); $failed++ }
+        switch ($found.Source) {
+            'winget' {
+                if ($HasWinget) {
+                    Say (T 'setup_winget_upgrade' $n)
+                    Invoke-Native 'winget.exe' @('upgrade', '--id', $tool.Winget, '-e', '--silent',
+                        '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') | Out-Null
+                } else {
+                    Say (T 'setup_skip_other' $n)
+                }
+            }
+            'bin' {
+                if ($n -eq 'yt-dlp') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('-U') | Out-Null }
+                elseif ($n -eq 'deno') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('upgrade') | Out-Null }
+                elseif ($n -eq 'ffmpeg') {
+                    Say (T 'setup_checking' $n)
+                    $localDate = $null
+                    if ($before -match '(\d{8})$') { $localDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null) }
+                    if (-not $localDate) { Say (T 'setup_ffmpeg_unknown') }
+                    else {
+                        $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest' -Headers @{ 'User-Agent' = 'yt-dlp-helper' }
+                        $latest = ([datetime]$rel.published_at).Date
+                        if (($latest - $localDate).TotalDays -gt 30) {
+                            Say (T 'setup_ffmpeg_old' $localDate.ToString('yyyy-MM-dd') $latest.ToString('yyyy-MM-dd'))
+                            Install-FromZip 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' @('ffmpeg.exe', 'ffprobe.exe')
+                        } else {
+                            Say (T 'setup_ffmpeg_fresh' $localDate.ToString('yyyy-MM-dd') $latest.ToString('yyyy-MM-dd'))
+                        }
+                    }
+                }
+            }
+            'path' {
+                if ($n -eq 'yt-dlp') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('-U') | Out-Null }
+                elseif ($n -eq 'deno') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('upgrade') | Out-Null }
+                else { Say (T 'setup_skip_other' $n) }
+            }
+            'none' {
+                Say (T 'setup_downloading' $n $tool.Size)
+                switch ($n) {
+                    'yt-dlp' { Get-Remote 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' (Join-Path $BinDir 'yt-dlp.exe') }
+                    'ffmpeg' { Install-FromZip 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' @('ffmpeg.exe', 'ffprobe.exe') }
+                    'deno'   { Install-FromZip 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip' @('deno.exe') }
+                }
+            }
+        }
 
-# ---- deno（YouTube 解碼需要的 JavaScript 執行環境）----
-try {
-    $deno = Join-Path $BinDir 'deno.exe'
-    if (Test-Path $deno) {
-        Say '[deno] 檢查更新…'
-        Invoke-Native $deno @('upgrade')
-    } else {
-        Say '[deno] 下載中（約 45 MB）…'
-        Install-FromZip 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip' @('deno.exe')
-        Say '[deno] 完成'
+        $after = Find-Exe $tool
+        if (-not $after.Path) { throw (T 'setup_zip_missing' $tool.Exe) }
+        $now = Get-Ver $tool $after.Path
+        if (-not $before)         { $results += (T 'setup_installed' $n $now) }
+        elseif ($now -ne $before) { $results += (T 'setup_updated' $n $before $now) }
+        else                      { $results += (T 'setup_same' $n $now) }
+    } catch {
+        Say (T 'setup_failed' $n $_.Exception.Message)
+        $results += (T 'setup_failed' $n $_.Exception.Message)
+        $failed++
     }
-} catch { Say ('[deno] 失敗：' + $_.Exception.Message); $failed++ }
+}
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-if ($failed -gt 0) { Say "有 $failed 個元件沒裝好，請看上面的訊息。"; exit 1 }
-Say '全部元件就緒。'
+Say (T 'setup_summary')
+foreach ($r in $results) { Say ('  ' + $r) }
+if ($failed -gt 0) { Say (T 'setup_fail_count' $failed); exit 1 }
+Say (T 'setup_all_ok')
 exit 0
