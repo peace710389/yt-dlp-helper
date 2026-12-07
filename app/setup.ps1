@@ -11,37 +11,22 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-# ---- language ----
-$LangDir = Join-Path $PSScriptRoot 'lang'
-function Load-Lang([string]$code) {
-    $p = Join-Path $LangDir "$code.json"
-    if (Test-Path $p) { return (Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json) }
-    return $null
-}
+. (Join-Path $PSScriptRoot 'common.ps1')
 $LangData = Load-Lang $Lang
-$LangEn = Load-Lang 'en'
-function T([string]$k) {
-    $v = $null
-    if ($LangData) { $v = $LangData.$k }
-    if (-not $v -and $LangEn) { $v = $LangEn.$k }
-    if (-not $v) { $v = $k }
-    if ($args.Count -gt 0) { $v = $v -f $args }
-    return $v
-}
+if (-not $LangData) { $LangData = $LangEn }
 function Say($msg) { Write-Output $msg }
 
-if (-not (Test-Path $BinDir)) { New-Item -ItemType Directory -Path $BinDir | Out-Null }
-$tmp = Join-Path $env:TEMP ('ytdlp-helper-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmp | Out-Null
+[void][IO.Directory]::CreateDirectory($BinDir)
+$tmp = [IO.Directory]::CreateDirectory((Join-Path $env:TEMP ('ytdlp-helper-' + [Guid]::NewGuid().ToString('N')))).FullName
 
 # Native programs writing to stderr would throw under 'Stop' in PowerShell 5.1, so relax it around them.
 function Invoke-Native([string]$exe, [string[]]$argList, [switch]$Quiet) {
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try {
-        $out = @(& $exe @argList 2>&1 | ForEach-Object { "$_" })
-    } finally { $ErrorActionPreference = $old }
+    try { $out = @(& $exe @argList 2>&1 | ForEach-Object { "$_" }) }
+    finally { $ErrorActionPreference = $old }
     if (-not $Quiet) {
         foreach ($line in $out) {
             $t = $line.Trim()
@@ -53,55 +38,59 @@ function Invoke-Native([string]$exe, [string[]]$argList, [switch]$Quiet) {
     return $out
 }
 
+# Download to a temp name first, so a broken download never replaces a working file
 function Get-Remote([string]$url, [string]$dest) {
+    $part = Join-Path $tmp ([Guid]::NewGuid().ToString('N') + '.part')
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    if (Test-Path $curl) {
-        & $curl -L --fail -sS --retry 3 -o $dest $url
+    if (Test-Path -LiteralPath $curl) {
+        & $curl -L --fail -sS --retry 3 -o $part $url
         if ($LASTEXITCODE -ne 0) { throw (T 'setup_dl_fail' $url) }
     } else {
-        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
     }
+    Move-Item -LiteralPath $part -Destination $dest -Force
 }
 
+# Pull only the needed .exe files out of the zip (much faster than Expand-Archive on ~100 MB)
 function Install-FromZip([string]$url, [string[]]$names) {
-    $zip = Join-Path $tmp 'pkg.zip'
-    $out = Join-Path $tmp ('x' + [Guid]::NewGuid().ToString('N'))
+    $zip = Join-Path $tmp ([Guid]::NewGuid().ToString('N') + '.zip')
     Get-Remote $url $zip
-    Expand-Archive -Path $zip -DestinationPath $out -Force
-    foreach ($n in $names) {
-        $f = Get-ChildItem -Path $out -Recurse -Filter $n | Select-Object -First 1
-        if (-not $f) { throw (T 'setup_zip_missing' $n) }
-        Copy-Item $f.FullName (Join-Path $BinDir $n) -Force
-    }
-    Remove-Item $zip, $out -Recurse -Force -ErrorAction SilentlyContinue
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($n in $names) {
+            $e = $z.Entries | Where-Object { $_.Name -eq $n } | Select-Object -First 1
+            if (-not $e) { throw (T 'setup_zip_missing' $n) }
+            $x = Join-Path $tmp $n
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $x, $true)
+            Move-Item -LiteralPath $x -Destination (Join-Path $BinDir $n) -Force
+        }
+    } finally { $z.Dispose() }
 }
 
 # ---- tool table ----
+$FfmpegZip = 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
 $Tools = @(
-    @{ Name = 'yt-dlp'; Exe = 'yt-dlp.exe'; Winget = 'yt-dlp.yt-dlp'; Size = '18 MB' }
-    @{ Name = 'ffmpeg'; Exe = 'ffmpeg.exe'; Winget = 'yt-dlp.FFmpeg'; Size = '100 MB' }
-    @{ Name = 'deno';   Exe = 'deno.exe';   Winget = 'DenoLand.Deno'; Size = '45 MB' }
+    @{ Name = 'yt-dlp'; Winget = 'yt-dlp.yt-dlp'; Size = '18 MB';  VerArg = '--version'; VerRe = '^(\S+)';          Update = '-U'
+       Url = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' }
+    @{ Name = 'ffmpeg'; Winget = 'yt-dlp.FFmpeg'; Size = '100 MB'; VerArg = '-version';  VerRe = 'version\s+(\S+)'; Update = $null
+       Url = $FfmpegZip; Zip = @('ffmpeg.exe', 'ffprobe.exe') }
+    @{ Name = 'deno';   Winget = 'DenoLand.Deno'; Size = '45 MB';  VerArg = '--version'; VerRe = 'deno\s+(\S+)';    Update = 'upgrade'
+       Url = 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip'; Zip = @('deno.exe') }
 )
 
-function Find-Exe($tool) {
-    $local = Join-Path $BinDir $tool.Exe
-    if (Test-Path $local) { return @{ Path = $local; Source = 'bin' } }
-    $c = Get-Command $tool.Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) {
-        $src = if ($c.Source -match '\\WinGet\\') { 'winget' } else { 'path' }
-        return @{ Path = $c.Source; Source = $src }
-    }
-    return @{ Path = $null; Source = 'none' }
+# Where a tool comes from: bin / winget / path / none
+function Get-Source([string]$path) {
+    if (-not $path) { return 'none' }
+    if ($path.StartsWith($BinDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return 'bin' }
+    if ($path -match '\\WinGet\\') { return 'winget' }
+    return 'path'
 }
 
 function Get-Ver($tool, [string]$path) {
-    if (-not $path -or -not (Test-Path $path)) { return $null }
+    if (-not $path) { return $null }
     try {
-        switch ($tool.Name) {
-            'yt-dlp' { $o = Invoke-Native $path @('--version') -Quiet; return ([string]($o | Select-Object -First 1)).Trim() }
-            'ffmpeg' { $o = Invoke-Native $path @('-version') -Quiet; if (([string]($o | Select-Object -First 1)) -match 'version\s+(\S+)') { return $Matches[1] } }
-            'deno'   { $o = Invoke-Native $path @('--version') -Quiet; if (([string]($o | Select-Object -First 1)) -match 'deno\s+(\S+)') { return $Matches[1] } }
-        }
+        $first = [string](Invoke-Native $path @($tool.VerArg) -Quiet | Select-Object -First 1)
+        if ($first -match $tool.VerRe) { return $Matches[1] }
     } catch {}
     return $null
 }
@@ -113,71 +102,54 @@ $failed = 0
 foreach ($tool in $Tools) {
     $n = $tool.Name
     try {
-        $found = Find-Exe $tool
-        $before = Get-Ver $tool $found.Path
-        $srcText = T ('setup_src_' + $found.Source)
-        $shownVer = if ($before) { $before } else { '?' }
-        if ($found.Source -ne 'none') { Say (T 'setup_found' $n $srcText $shownVer) }
+        $path = Find-Tool $n $BinDir
+        $src = Get-Source $path
+        $before = Get-Ver $tool $path
+        if ($src -ne 'none') { Say (T 'setup_found' $n (T ('setup_src_' + $src)) $(if ($before) { $before } else { '?' })) }
 
-        switch ($found.Source) {
-            'winget' {
-                if ($HasWinget) {
-                    Say (T 'setup_winget_upgrade' $n)
-                    Invoke-Native 'winget.exe' @('upgrade', '--id', $tool.Winget, '-e', '--silent',
-                        '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') | Out-Null
-                } else {
-                    Say (T 'setup_skip_other' $n)
-                }
+        if ($src -eq 'none') {
+            Say (T 'setup_downloading' $n $tool.Size)
+            if ($tool.Zip) { Install-FromZip $tool.Url $tool.Zip } else { Get-Remote $tool.Url (Join-Path $BinDir "$n.exe") }
+        } elseif ($src -eq 'winget') {
+            if ($HasWinget) {
+                Say (T 'setup_winget_upgrade' $n)
+                Invoke-Native 'winget.exe' @('upgrade', '--id', $tool.Winget, '-e', '--silent',
+                    '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity') | Out-Null
+            } else { Say (T 'setup_skip_other' $n) }
+        } elseif ($tool.Update) {
+            Say (T 'setup_checking' $n)
+            Invoke-Native $path @($tool.Update) | Out-Null
+        } elseif ($src -eq 'bin') {
+            # ffmpeg in bin: compare the build date in its version string with the latest release
+            Say (T 'setup_checking' $n)
+            if ($before -notmatch '(\d{8})$') { Say (T 'setup_ffmpeg_unknown') }
+            else {
+                $localDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null)
+                $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest' -Headers @{ 'User-Agent' = 'yt-dlp-helper' }
+                $latest = ([datetime]$rel.published_at).Date
+                $dates = @($localDate.ToString('yyyy-MM-dd'), $latest.ToString('yyyy-MM-dd'))
+                if (($latest - $localDate).TotalDays -gt 30) {
+                    Say (T 'setup_ffmpeg_old' $dates[0] $dates[1])
+                    Install-FromZip $tool.Url $tool.Zip
+                } else { Say (T 'setup_ffmpeg_fresh' $dates[0] $dates[1]) }
             }
-            'bin' {
-                if ($n -eq 'yt-dlp') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('-U') | Out-Null }
-                elseif ($n -eq 'deno') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('upgrade') | Out-Null }
-                elseif ($n -eq 'ffmpeg') {
-                    Say (T 'setup_checking' $n)
-                    $localDate = $null
-                    if ($before -match '(\d{8})$') { $localDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null) }
-                    if (-not $localDate) { Say (T 'setup_ffmpeg_unknown') }
-                    else {
-                        $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest' -Headers @{ 'User-Agent' = 'yt-dlp-helper' }
-                        $latest = ([datetime]$rel.published_at).Date
-                        if (($latest - $localDate).TotalDays -gt 30) {
-                            Say (T 'setup_ffmpeg_old' $localDate.ToString('yyyy-MM-dd') $latest.ToString('yyyy-MM-dd'))
-                            Install-FromZip 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' @('ffmpeg.exe', 'ffprobe.exe')
-                        } else {
-                            Say (T 'setup_ffmpeg_fresh' $localDate.ToString('yyyy-MM-dd') $latest.ToString('yyyy-MM-dd'))
-                        }
-                    }
-                }
-            }
-            'path' {
-                if ($n -eq 'yt-dlp') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('-U') | Out-Null }
-                elseif ($n -eq 'deno') { Say (T 'setup_checking' $n); Invoke-Native $found.Path @('upgrade') | Out-Null }
-                else { Say (T 'setup_skip_other' $n) }
-            }
-            'none' {
-                Say (T 'setup_downloading' $n $tool.Size)
-                switch ($n) {
-                    'yt-dlp' { Get-Remote 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' (Join-Path $BinDir 'yt-dlp.exe') }
-                    'ffmpeg' { Install-FromZip 'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' @('ffmpeg.exe', 'ffprobe.exe') }
-                    'deno'   { Install-FromZip 'https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip' @('deno.exe') }
-                }
-            }
-        }
+        } else { Say (T 'setup_skip_other' $n) }
 
-        $after = Find-Exe $tool
-        if (-not $after.Path) { throw (T 'setup_zip_missing' $tool.Exe) }
-        $now = Get-Ver $tool $after.Path
+        $path = Find-Tool $n $BinDir
+        if (-not $path) { throw (T 'setup_zip_missing' "$n.exe") }
+        $now = Get-Ver $tool $path
         if (-not $before)         { $results += (T 'setup_installed' $n $now) }
         elseif ($now -ne $before) { $results += (T 'setup_updated' $n $before $now) }
         else                      { $results += (T 'setup_same' $n $now) }
     } catch {
-        Say (T 'setup_failed' $n $_.Exception.Message)
-        $results += (T 'setup_failed' $n $_.Exception.Message)
+        $msg = T 'setup_failed' $n $_.Exception.Message
+        Say $msg
+        $results += $msg
         $failed++
     }
 }
 
-Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Say (T 'setup_summary')
 foreach ($r in $results) { Say ('  ' + $r) }
 if ($failed -gt 0) { Say (T 'setup_fail_count' $failed); exit 1 }

@@ -1,5 +1,7 @@
 # 個人設定與自動產生的檔案
 app/settings.json
 app/reports/
+app/cache/
+*.lnk
 # 下載下來的執行檔（太大，且可隨時重新下載）
 bin/*.exe
