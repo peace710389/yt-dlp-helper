@@ -11,6 +11,8 @@
  "chk_playlist": "下载整个播放列表",
  "chk_retry": "卡住时自动重试",
  "cookie_none": "不使用",
+ "diag_bili567_f": "这是 Bilibili 备用服务器的已知问题，程序已自动加上修正参数。仍失败就等几分钟再按「开始下载」，会从中断处继续下载。",
+ "diag_bili567_t": "Bilibili 服务器拒绝（567）",
  "diag_403_f": "先点击“安装／更新组件”；仍失败再试“Cookies”选择 firefox。",
  "diag_403_t": "被 YouTube 拒绝连接（403）",
  "diag_429_f": "休息 30 分钟以上再下载，或改用 firefox cookies。",

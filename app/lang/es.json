@@ -11,6 +11,8 @@
  "chk_playlist": "Descargar toda la lista",
  "chk_retry": "Reintentar si se atasca",
  "cookie_none": "Ninguna",
+ "diag_bili567_f": "Es un problema conocido de los servidores de respaldo de Bilibili; la app ya aplica una solución. Si sigue fallando, espera unos minutos y vuelve a iniciar: continuará donde se detuvo.",
+ "diag_bili567_t": "Rechazado por el servidor de Bilibili (567)",
  "diag_403_f": "Pulsa primero \"Instalar / actualizar componentes\"; si sigue fallando, elige firefox en Cookies.",
  "diag_403_t": "YouTube rechazó la conexión (403)",
  "diag_429_f": "Espera al menos 30 minutos antes de volver a descargar, o usa las cookies de firefox.",

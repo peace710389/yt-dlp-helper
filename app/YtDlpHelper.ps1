@@ -399,6 +399,7 @@ $script:IsLive = $false
 $script:ItemInfo = ''
 $script:StopAt = $null
 $script:PendingRetry = $false
+$script:ErrPrefix = ''         # yt-dlp sometimes prints "ERROR: " and the message on the next line
 $script:Sw = $null
 $script:PrintFile = $null
 $script:StatusKey = 'status_ready'   # used to re-translate the idle status line on language change
@@ -580,6 +581,12 @@ function Build-Args($tools, [string]$out) {
     # anti-stall: timeouts, retries, moderate concurrency
     $a.AddRange([string[]]@('-N', '4', '--socket-timeout', '20', '--retries', '10', '--fragment-retries', '10',
         '--retry-sleep', 'fragment:exp=1:20', '--extractor-retries', '3'))
+    # force UTF-8 output: otherwise yt-dlp may print in the system code page and Chinese titles show up garbled in the log
+    $a.AddRange([string[]]@('--encoding', 'utf-8'))
+    # Bilibili's backup CDN rejects requests without a Range header (HTTP 567, yt-dlp issue #17847); chunked downloads always send one
+    if (@(Get-Urls | Where-Object { $_ -match '(?i)^https?://([^/]+\.)?(bilibili\.com|b23\.tv)/' }).Count -gt 0) {
+        $a.AddRange([string[]]@('--http-chunk-size', '10M'))
+    }
     $a.AddRange([string[]]@('--windows-filenames', '--no-mtime', '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg'))
     if ($tools['ffmpeg']) { $a.AddRange([string[]]@('--ffmpeg-location', (Split-Path -Parent $tools['ffmpeg']))) }
     if ($tools['deno'])   { $a.AddRange([string[]]@('--js-runtimes', ('deno:' + $tools['deno']))) }
@@ -626,12 +633,17 @@ function Run-Download {
     $script:UserStopped = $false
     $script:InProgress = $false
     $script:ItemInfo = ''
+    $script:ErrPrefix = ''
     Set-Status (T 'status_fetching')
     Start-Runner $script:LastExe $script:LastArgs $txtOut.Text.Trim()
 }
 
 function Handle-Line([string]$line) {
     $line = $line -replace ([string][char]27 + '\[[0-9;]*m'), ''
+    if ($line -match '^(ERROR|WARNING):\s*$') { $script:ErrPrefix = $line.Trim() + ' '; return }
+    if ($script:ErrPrefix -and -not $line.StartsWith('[P]')) {
+        if ($line.Trim()) { $line = $script:ErrPrefix + $line.Trim(); $script:ErrPrefix = '' } else { return }
+    }
     if ($line.StartsWith('[P]')) {
         # downloaded|total|estimate|speed|eta|fragment|fragments
         $p = $line.Substring(3).Split('|')
@@ -682,6 +694,7 @@ $Diagnoses = [ordered]@{
     private  = 'Private video|members.only|available to this channel.s members|Join this channel'
     gone     = 'Video unavailable|This video has been removed|not available in your country|blocked it in your country'
     live     = 'This live event will begin|Premieres in|live event has ended'
+    bili567  = 'HTTP Error 567'
     js       = 'No supported JavaScript runtime|challenge solving failed|nsig extraction failed|Signature extraction failed|jsc.*(fail|error)'
     '403'    = 'HTTP Error 403|Forbidden'
     '429'    = 'HTTP Error 429|Too Many Requests'

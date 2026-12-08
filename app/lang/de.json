@@ -11,6 +11,8 @@
  "chk_playlist": "Ganze Playlist herunterladen",
  "chk_retry": "Bei Hängern automatisch neu versuchen",
  "cookie_none": "Keine",
+ "diag_bili567_f": "Bekanntes Problem der Bilibili-Ersatzserver; die App wendet bereits eine Umgehung an. Falls es weiterhin fehlschlägt, einige Minuten warten und erneut starten – der Download wird fortgesetzt.",
+ "diag_bili567_t": "Vom Bilibili-Server abgelehnt (567)",
  "diag_403_f": "Zuerst \"Komponenten installieren / aktualisieren\" klicken; falls es weiter fehlschlägt, unter Cookies firefox wählen.",
  "diag_403_t": "Von YouTube abgelehnt (403)",
  "diag_429_f": "Mindestens 30 Minuten warten oder firefox-Cookies verwenden.",

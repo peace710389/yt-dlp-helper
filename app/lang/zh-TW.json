@@ -11,6 +11,8 @@
  "chk_playlist": "下載整串播放清單",
  "chk_retry": "卡住時自動重試",
  "cookie_none": "不使用",
+ "diag_bili567_f": "這是 Bilibili 備用伺服器的已知問題，程式已自動加上修正參數。仍失敗就等幾分鐘再按「開始下載」，會從中斷處接著下載。",
+ "diag_bili567_t": "Bilibili 伺服器拒絕（567）",
  "diag_403_f": "先按「安裝／更新元件」；仍失敗再試「Cookies」選 firefox。",
  "diag_403_t": "被 YouTube 拒絕連線（403）",
  "diag_429_f": "休息 30 分鐘以上再下載，或改用 firefox cookies。",

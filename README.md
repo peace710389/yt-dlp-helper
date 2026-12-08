@@ -1,6 +1,6 @@
 # yt-dlp 下載助手
 
-用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 下載 YouTube 影片、音樂和直播的 Windows 視窗程式。貼上網址、選模式、按下載就好，不用打指令。
+用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 下載 YouTube、Bilibili（B 站）影片、音樂和直播的 Windows 視窗程式。貼上網址、選模式、按下載就好，不用打指令。
 
 不需要安裝。第一次開啟時會自動下載需要的元件，之後整個資料夾可以直接複製到別台電腦使用。
 
@@ -102,6 +102,9 @@
 建議每一兩週按一次「安裝／更新元件」。YouTube 常改版，yt-dlp 太舊是下載失敗最常見的原因。
 
 ## 常見問題
+
+**下載 Bilibili（B 站）影片**
+直接貼上 B 站網址就能下載，用法跟 YouTube 一樣。沒登入通常也能拿到 1080p；4K、1080P 60 幀要大會員，可在 Firefox 登入 B 站後，「Cookies」選 firefox。分 P 影片的網址沒有 `?p=` 時會下載全部分 P，只要某一 P 就先點進那一 P 再複製網址。B 站部分伺服器會回傳「HTTP Error 567」，程式已自動處理。
 
 **出現「Sign in to confirm you're not a bot」**
 「Cookies」選 firefox 後再試，Firefox 要先登入 YouTube。Chrome 和 Edge 的 Cookies 在 Windows 上常常讀不到，建議用 Firefox。

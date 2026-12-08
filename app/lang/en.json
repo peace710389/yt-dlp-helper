@@ -11,6 +11,8 @@
  "chk_playlist": "Download the whole playlist",
  "chk_retry": "Auto-retry when stuck",
  "cookie_none": "None",
+ "diag_bili567_f": "A known issue with Bilibili's backup servers; the app already adds a workaround. If it still fails, wait a few minutes and press Start again — it resumes where it stopped.",
+ "diag_bili567_t": "Rejected by Bilibili server (567)",
  "diag_403_f": "Click \"Install / update components\" first; if it still fails, choose firefox under Cookies.",
  "diag_403_t": "Rejected by YouTube (403)",
  "diag_429_f": "Wait at least 30 minutes before downloading again, or use firefox cookies.",

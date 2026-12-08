@@ -11,6 +11,8 @@
  "chk_playlist": "Télécharger toute la playlist",
  "chk_retry": "Relancer si bloqué",
  "cookie_none": "Aucun",
+ "diag_bili567_f": "Problème connu des serveurs de secours de Bilibili ; l'app applique déjà un correctif. Si l'échec persiste, attendez quelques minutes puis relancez : le téléchargement reprendra là où il s'est arrêté.",
+ "diag_bili567_t": "Refusé par le serveur Bilibili (567)",
  "diag_403_f": "Cliquez d'abord sur « Installer / mettre à jour les composants » ; si l'échec persiste, choisissez firefox dans Cookies.",
  "diag_403_t": "Connexion refusée par YouTube (403)",
  "diag_429_f": "Attendez au moins 30 minutes avant de retélécharger, ou utilisez les cookies de firefox.",
